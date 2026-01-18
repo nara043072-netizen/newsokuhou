@@ -1,0 +1,193 @@
+<?php
+/**
+ * Threads/SNS用 クッションページ生成ツール (Single File Version)
+ * * 機能:
+ * 1. 管理画面: 画像、タイトル、転送先を入力してリンクを発行
+ * 2. クッションページ: SNSのクローラーにはOGPを見せ、人間には転送を行う
+ */
+
+// 設定: データ保存ディレクトリ（このファイルと同じ場所に作成されます）
+$data_dir = __DIR__ . '/data';
+$base_url = (empty($_SERVER['HTTPS']) ? 'http://' : 'https://') . $_SERVER['HTTP_HOST'] . strtok($_SERVER['REQUEST_URI'], '?');
+
+// フォルダ作成と権限チェック
+if (!file_exists($data_dir)) {
+    if (!mkdir($data_dir, 0777, true)) {
+        die('エラー: dataフォルダが作成できません。サーバーの権限を確認してください。');
+    }
+}
+
+// ---------------------------------------------------------
+// モード判定: パラメータ「id」がある場合は「クッションページ」として動作
+// ---------------------------------------------------------
+if (isset($_GET['id'])) {
+    $id = preg_replace('/[^a-zA-Z0-9]/', '', $_GET['id']); // サニタイズ
+    $file_path = $data_dir . '/' . $id . '.json';
+
+    // デフォルト値（データがない場合）
+    $data = [
+        'url' => '',
+        'title' => 'ページが見つかりません',
+        'desc' => '',
+        'image' => ''
+    ];
+
+    if (file_exists($file_path)) {
+        $json = file_get_contents($file_path);
+        $data = json_decode($json, true);
+    } else {
+        echo "無効なリンクです。";
+        exit;
+    }
+
+    // HTML出力（OGP設定 + 自動転送）
+    ?>
+<!DOCTYPE html>
+<html lang="ja" prefix="og: http://ogp.me/ns#">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?php echo htmlspecialchars($data['title']); ?></title>
+
+    <!-- SNS向けの設定 (ここが重要) -->
+    <meta property="og:site_name" content="News">
+    <meta property="og:title" content="<?php echo htmlspecialchars($data['title']); ?>">
+    <meta property="og:description" content="<?php echo htmlspecialchars($data['desc']); ?>">
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="<?php echo $base_url . '?id=' . $id; ?>">
+    <meta property="og:image" content="<?php echo htmlspecialchars($data['image']); ?>">
+    
+    <!-- X (Twitter) / Threads向けカード設定 -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="<?php echo htmlspecialchars($data['title']); ?>">
+    <meta name="twitter:description" content="<?php echo htmlspecialchars($data['desc']); ?>">
+    <meta name="twitter:image" content="<?php echo htmlspecialchars($data['image']); ?>">
+
+    <style>
+        body { font-family: sans-serif; text-align: center; padding-top: 50px; background-color: #f0f2f5; }
+        .loader { margin: 20px auto; font-size: 1.2em; color: #555; }
+        .btn { display: inline-block; padding: 15px 30px; background: #0095f6; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; margin-top: 20px; }
+    </style>
+
+    <!-- 自動転送スクリプト -->
+    <script>
+        // クローラー（bot）以外の人間がアクセスした場合のみ転送する
+        // ※ThreadsのクローラーにOGPを読ませる時間を確保するため、即時JSリダイレクトを使用
+        window.onload = function() {
+            setTimeout(function() {
+                window.location.replace("<?php echo $data['url']; ?>");
+            }, 500); // 0.5秒後に転送（確実にOGPを読ませるマージン）
+        };
+    </script>
+    
+    <!-- JS無効環境用 -->
+    <noscript>
+        <meta http-equiv="refresh" content="0;url=<?php echo htmlspecialchars($data['url']); ?>">
+    </noscript>
+
+</head>
+<body>
+    <div class="loader">
+        <p>ページを移動しています...</p>
+        <p>もし移動しない場合は下のボタンを押してください。</p>
+        <a href="<?php echo htmlspecialchars($data['url']); ?>" class="btn">記事を読む</a>
+    </div>
+</body>
+</html>
+    <?php
+    exit; // 処理終了
+}
+
+// ---------------------------------------------------------
+// 管理画面モード: リンク作成フォーム
+// ---------------------------------------------------------
+$message = "";
+$created_url = "";
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // 入力データの取得
+    $target_url = filter_input(INPUT_POST, 'url', FILTER_VALIDATE_URL);
+    $title = trim($_POST['title']);
+    $image = filter_input(INPUT_POST, 'image', FILTER_VALIDATE_URL);
+    $desc = trim($_POST['desc']);
+
+    if ($target_url && $title && $image) {
+        // ID生成 (ランダムな8文字)
+        $new_id = substr(bin2hex(random_bytes(4)), 0, 8);
+        
+        // データ保存
+        $save_data = [
+            'url' => $target_url,
+            'title' => $title,
+            'image' => $image,
+            'desc' => $desc
+        ];
+
+        if (file_put_contents($data_dir . '/' . $new_id . '.json', json_encode($save_data))) {
+            $created_url = $base_url . '?id=' . $new_id;
+            $message = "リンクを作成しました！";
+        } else {
+            $message = "エラー: データの保存に失敗しました。dataフォルダの権限を確認してください。";
+        }
+    } else {
+        $message = "エラー: URL形式が正しくないか、必須項目が空です。";
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Threads用リンク作成ツール</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen p-4">
+
+<div class="max-w-2xl mx-auto bg-white p-6 rounded-lg shadow-md">
+    <h1 class="text-2xl font-bold mb-6 text-center text-gray-800">🚀 Threads用リンク生成</h1>
+
+    <?php if ($created_url): ?>
+        <div class="bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative mb-6">
+            <strong class="font-bold">作成成功！</strong>
+            <p class="mt-2">以下のURLをThreadsに貼ってください：</p>
+            <input type="text" value="<?php echo $created_url; ?>" class="w-full mt-2 p-2 border rounded bg-white text-lg font-mono" onclick="this.select();" readonly>
+            <p class="text-sm mt-2 text-gray-600">※プレビューが表示されるまで数秒かかる場合があります。</p>
+        </div>
+        <hr class="my-6">
+    <?php elseif ($message): ?>
+        <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-6">
+            <?php echo $message; ?>
+        </div>
+    <?php endif; ?>
+
+    <form method="post" class="space-y-4">
+        <div>
+            <label class="block text-gray-700 font-bold mb-2">① 飛ばしたい先のURL (アフィリエイトリンク等)</label>
+            <input type="url" name="url" placeholder="https://..." required class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:border-blue-500">
+        </div>
+
+        <div>
+            <label class="block text-gray-700 font-bold mb-2">② 画像のURL (重要)</label>
+            <input type="url" name="image" placeholder="https://.../image.jpg" required class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:border-blue-500">
+            <p class="text-xs text-gray-500 mt-1">※あなたのWordPress等のメディアライブラリにある画像のURLを貼ってください。「.jpg」や「.png」で終わるURL推奨。</p>
+        </div>
+
+        <div>
+            <label class="block text-gray-700 font-bold mb-2">③ 表示タイトル (Threadsに太字で出る部分)</label>
+            <input type="text" name="title" placeholder="例：【衝撃】まさかの展開..." required class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:border-blue-500">
+        </div>
+
+        <div>
+            <label class="block text-gray-700 font-bold mb-2">④ 説明文 (省略可)</label>
+            <textarea name="desc" placeholder="記事の短い説明..." class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:border-blue-500 h-20"></textarea>
+        </div>
+
+        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded transition duration-200">
+            リンクを作成する
+        </button>
+    </form>
+</div>
+
+</body>
+</html>
